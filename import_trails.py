@@ -92,7 +92,7 @@ def is_test(path):
     return name.startswith("test_") or name.endswith("_test.py") or name == "test.py"
 
 
-def trace(paths, edges, starts, warnings=()):
+def trace(paths, edges, starts, warnings=(), max_hops=None):
     """Multi-source BFS. Each reached file gets a single shortest witness."""
     reverse = defaultdict(list)
     for (caller, target), line in sorted(edges.items()):
@@ -104,6 +104,8 @@ def trace(paths, edges, starts, warnings=()):
                for path in queue}
     while queue:
         target = queue.popleft()
+        if max_hops is not None and reached[target]["depth"] >= max_hops:
+            continue
         for caller, line in reverse[target]:
             if caller in reached:
                 continue
@@ -111,7 +113,7 @@ def trace(paths, edges, starts, warnings=()):
                                    via=target, line=line, test=is_test(caller))
             queue.append(caller)
     return dict(scanned=len(paths), links=len(edges), files=list(reached.values()),
-                warnings=list(warnings))
+                warnings=list(warnings), max_hops=max_hops)
 
 
 def trail(report, path):
@@ -140,6 +142,8 @@ def text_report(report):
     files = report["files"]
     tests = sorted(row["path"] for row in files if row["test"])
     lines = [f"{report['scanned']} scanned | {len(files)} in scope | {len(tests)} test files"]
+    if report["max_hops"] is not None:
+        lines.append(f"Limited to {report['max_hops']} import hops")
     for row in files:
         label = "start" if not row["depth"] else f"+{row['depth']}"
         suffix = f":{row['line']} imports {row['via']}" if row["via"] else ""
@@ -163,11 +167,14 @@ def main(argv=None):
     cli.add_argument("--exclude", action="append", default=[], help="skip a directory name, repeatable")
     cli.add_argument("--since", metavar="REF", help="include changes since a Git revision and untracked files")
     cli.add_argument("--why", metavar="PATH", help="print a shortest import path for this file")
+    cli.add_argument("--max-hops", type=int, help="stop after this many import steps (0 = starting files only)")
     formats = cli.add_mutually_exclusive_group()
     formats.add_argument("--json", action="store_true", help="write machine-readable output to stdout")
     formats.add_argument("--html", type=Path, help="save an interactive report (new file)")
     cli.add_argument("--force", action="store_true", help="replace an existing HTML report")
     args = cli.parse_args(argv)
+    if args.max_hops is not None and args.max_hops < 0:
+        cli.error("--max-hops cannot be negative")
     if not args.files and not args.since:
         cli.error("provide a file or --since REF")
     if args.why and (args.json or args.html):
@@ -190,12 +197,12 @@ def main(argv=None):
             cli.error("missing or excluded: " + ", ".join(sorted(starts.difference(paths))))
         if not starts:
             cli.error("no current Python files to trace. " + " ".join(warnings))
-        report = trace(paths, edges, starts, warnings)
+        report = trace(paths, edges, starts, warnings, args.max_hops)
         if args.why:
             try:
                 print(" -> ".join(trail(report, Path(args.why).as_posix())))
             except KeyError:
-                cli.error("no import path found for " + args.why)
+                cli.error("no import path in the selected scope for " + args.why)
             for item in warnings:
                 print("Warning: " + item, file=sys.stderr)
         elif args.json:
@@ -226,7 +233,7 @@ header>div{height:64px;font-size:19px;letter-spacing:-.6px;font-weight:680}
 header span{font-size:12px;letter-spacing:.02em;font-weight:500;margin-left:auto;color:#c4e6dd}
 h1{font-size:clamp(26px,4vw,36px);margin:23px 0 0;letter-spacing:-.045em;line-height:1.3}
 h2{font-size:18px;margin:0;letter-spacing:-.4px}p{margin:3px 0 0;color:#516668;font-size:14px}
-small,.dim{color:#536b6e;font-size:13px}button,input{font:inherit;cursor:pointer;border:1px solid #cbd8d6;border-radius:8px;background:white;color:inherit;padding:8px 12px}
+small,.dim{color:#536b6e;font-size:13px}button,input,select{font:inherit;cursor:pointer;border:1px solid #cbd8d6;border-radius:8px;background:white;color:inherit;padding:8px 12px}
 button:hover{background:#e6f3ee}button:focus-visible,input:focus-visible{outline:3px solid #2785d0;outline-offset:1px}
 .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:21px 0 16px}
 section,.stat,aside,details{background:white;border:1px solid #dbe3e0;border-radius:13px}
@@ -254,7 +261,7 @@ code,.file{font:13px/1.5 ui-monospace,"Cascadia Code",Consolas,monospace;overflo
 .edge:before{content:'';position:absolute;left:20px;top:0;height:100%;border-left:2px solid #90b5ac}
 .edge:after{content:'';position:absolute;left:17px;bottom:3px;width:6px;height:6px;border:solid #588f82;border-width:0 2px 2px 0;transform:rotate(45deg)}
 aside{margin:16px 0 8px;padding:14px 18px;justify-content:space-between;flex-wrap:wrap}
-aside code{flex:1;max-height:95px;overflow:auto}aside button{background:#125c4e;color:white;border:0;font-size:13px;font-weight:600}
+aside select{font-size:13px;max-width:100%}aside code{flex:1;max-height:95px;overflow:auto}aside button{background:#125c4e;color:white;border:0;font-size:13px;font-weight:600}
 aside button:hover{background:#103e39}footer{font-size:12px;color:#526c6b;margin:13px 0 22px}
 details{padding:13px;background:#fff3d2;margin-bottom:14px;overflow-wrap:anywhere}summary{cursor:pointer}
 [hidden]{display:none}
@@ -274,7 +281,7 @@ details{padding:13px;background:#fff3d2;margin-bottom:14px;overflow-wrap:anywher
 <p>Follow the imports back to a starting file.</p></div>
 <div id="trail" aria-live="polite"></div></section>
 </div>
-<aside id="cmd"><code id="command"></code><button id="copy">Copy pytest command</button></aside>
+<aside id="cmd"><select id="limit" aria-label="Test distance for pytest command"></select><code id="command"></code><button id="copy">Copy pytest command</button></aside>
 <footer>Static imports only. Dynamic imports, fixtures and plugins may reach other tests. Review paths before sharing or running commands.</footer>
 </main>
 <script>
@@ -286,6 +293,7 @@ const tests=files.filter(f=>f.test),starts=files.filter(f=>!f.depth);
 let active=tests.at(-1)||files.at(-1),mode="All";
 $("summary").textContent=(starts.length===1?"Starting from "+starts[0].path:starts.length+" starting files")+" · "+report.scanned+" files scanned · "+report.links+" local import links";
 $("summary").style.overflowWrap="anywhere";
+if(report.max_hops!==null)$("summary").textContent+=" · Limited to "+report.max_hops+" hops";
 for(const [n,label] of [[starts.length,"Starting files"],[files.filter(f=>f.depth===1).length,"Direct importers"],[files.filter(f=>f.depth>1).length,"Indirect importers"],[tests.length,"Test files in scope"]]){
  const card=el("div","","stat");card.append(el("strong",n),label);$("stats").append(card)
 }
@@ -328,8 +336,21 @@ for(const button of document.querySelectorAll("nav button")){
 }
 $("find").oninput=render;
 const quote=s=>/^[a-zA-Z0-9_./-]+$/.test(s)?s:"'"+s.replaceAll("'","'\\''")+"'";
-$("command").textContent=tests.length?"python -m pytest -- "+tests.map(f=>f.path).sort().map(quote).join(" "):"No test filenames found on these import paths.";
-$("copy").hidden=!tests.length;
+const limit=$("limit");
+limit.add(new Option("All tests in scope","all"));
+const depths=Array.from(new Set(tests.map(t=>t.depth))).sort((a,b)=>a-b);
+for(const n of depths.slice(0,-1)){
+ limit.add(new Option(n===0?"Starting tests":n===1?"Within 1 hop":"Within "+n+" hops",n))
+}
+limit.hidden=depths.length<2;
+function updateCommand(){
+ const chosen=tests.filter(f=>limit.value==="all"||f.depth<=Number(limit.value));
+ $("command").textContent=chosen.length?"python -m pytest -- "+chosen.map(f=>f.path).sort().map(quote).join(" "):"No test filenames found on these import paths.";
+ $("copy").hidden=!chosen.length;
+ $("copy").textContent="Copy pytest command"
+}
+limit.onchange=updateCommand;
+updateCommand();
 $("copy").onclick=async()=>{
  try{await navigator.clipboard.writeText($("command").textContent);$("copy").textContent="Copied"}
  catch{const r=document.createRange();r.selectNodeContents($("command"));getSelection().removeAllRanges();getSelection().addRange(r);$("copy").textContent="Selection ready to copy"}
