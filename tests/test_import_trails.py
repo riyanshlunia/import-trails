@@ -47,6 +47,17 @@ class Project(unittest.TestCase):
         self.write("d.py", "import c")
         self.assertEqual(self.run_cli("a.py", "--why", "d.py"), "d.py:1 -> c.py:3 -> a.py\n")
 
+    def test_distance_limit(self):
+        self.write("a.py")
+        self.write("test_b.py", "import a")
+        self.write("test_c.py", "import test_b")
+        for hops in (0, 1, 2):
+            r = self.report("a.py", "--max-hops", str(hops))
+            self.assertEqual(r["max_hops"], hops)
+            self.assertEqual([x["depth"] for x in r["files"]], list(range(hops + 1)))
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            self.run_cli("a.py", "--max-hops", "-1")
+
     def test_cycles_and_multiple_inputs(self):
         self.write("a.py", "import b")
         self.write("b.py", "import c")
