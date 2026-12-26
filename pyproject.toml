@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "import-trails"
+version = "0.1.0"
+description = "Find Python tests and modules downstream of a file or Git change"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {file = "LICENSE"}
+dependencies = []
+
+[project.scripts]
+import-trails = "import_trails:main"
+
+[tool.setuptools]
+py-modules = ["import_trails"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
