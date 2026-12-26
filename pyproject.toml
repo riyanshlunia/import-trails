@@ -1,15 +1,19 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "import-trails"
-version = "0.2.0"
+version = "0.3.0"
 description = "Find Python tests and modules downstream of a file or Git change"
 readme = "README.md"
 requires-python = ">=3.10"
-license = {file = "LICENSE"}
+license = "MIT"
 dependencies = []
+
+[project.urls]
+Repository = "https://github.com/riyanshlunia/import-trails"
+Demo = "https://riyanshlunia.github.io/import-trails/review.html"
 
 [project.scripts]
 import-trails = "import_trails:main"

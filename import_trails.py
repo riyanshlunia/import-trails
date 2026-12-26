@@ -24,7 +24,7 @@ def discover(root, exclude, warnings):
         dirs[:] = sorted(d for d in dirs if not d.startswith(".") and d not in EXCLUDE | exclude)
         for file in sorted(files):
             path = Path(directory) / file
-            if file.endswith(".py") and not file.startswith(".") and not path.is_symlink():
+            if file.endswith(".py") and not file.startswith(".") and not path.is_symlink() and path.is_file():
                 yield path.relative_to(root).as_posix()
 
 
@@ -112,8 +112,14 @@ def trace(paths, edges, starts, warnings=(), max_hops=None):
             reached[caller] = dict(path=caller, depth=reached[target]["depth"] + 1,
                                    via=target, line=line, test=is_test(caller))
             queue.append(caller)
+    notes = list(warnings)
+    if any(any(ord(c) < 32 for c in path) for path in reached):
+        notes.append("A path includes control characters. Inspect the filenames before running tests.")
+    fixtures = [p for p in reached if Path(p).name == "conftest.py"]
+    if fixtures:
+        notes.append(f"{fixtures[0]}: pytest can load fixtures without imports. Run the full suite.")
     return dict(scanned=len(paths), links=len(edges), files=list(reached.values()),
-                warnings=list(warnings), max_hops=max_hops)
+                warnings=notes, max_hops=max_hops, full_suite=bool(notes))
 
 
 def trail(report, path):
@@ -124,18 +130,79 @@ def trail(report, path):
         path = row["via"]
 
 
-def git_changes(root, revision):
-    def git(*args):
-        result = subprocess.run(["git", "-C", str(root), *args], capture_output=True)
-        if result.returncode:
-            raise ValueError(result.stderr.decode(errors="replace").strip())
-        return result.stdout
+def git(root, *args):
+    result = subprocess.run(["git", "-C", str(root), *args], capture_output=True)
+    if result.returncode:
+        raise ValueError(result.stderr.decode(errors="replace").strip())
+    return result.stdout
 
-    commit = git("rev-parse", "--verify", "--end-of-options", revision + "^{commit}").strip()
-    diff = git("diff", "--no-ext-diff", "--no-textconv", "--relative", "--name-only",
+
+def git_changes(root, revision):
+    commit = git(root, "rev-parse", "--verify", "--end-of-options", revision + "^{commit}").strip()
+    diff = git(root, "diff", "--no-ext-diff", "--no-textconv", "--relative", "--name-only",
                "--no-renames", "-z", commit.decode("ascii"), "--", ".")
-    new = git("ls-files", "--others", "--exclude-standard", "-z", "--", ".")
-    return {os.fsdecode(p) for p in (diff + new).split(b"\0") if p.endswith(b".py")}
+    new = git(root, "ls-files", "--others", "--exclude-standard", "-z", "--", ".")
+    changes = {os.fsdecode(p) for p in (diff + new).split(b"\0") if p.endswith(b".py")}
+    return commit.decode("ascii"), changes
+
+
+def patch_for(root, base, path):
+    """Read a tracked diff, or show a bounded preview of an untracked file."""
+    patch = git(root, "--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv",
+                "--no-color", "--relative", "--no-renames", "--unified=3", base, "--", path)
+    if patch:
+        text = patch.decode("utf-8", errors="replace")
+        lines = text.splitlines()
+        first = next((i for i, line in enumerate(lines) if line.startswith("@@ ")), 0)
+        lines = lines[first:]
+    else:
+        with (root / path).open("rb") as stream:
+            content = stream.read(65537)
+        if len(content) > 65536 or b"\0" in content:
+            return ["Preview omitted for a large or binary untracked file."]
+        lines = ["+ " + line for line in content.decode("utf-8", "replace").splitlines()]
+    preview = [line[:500] + (" …" if len(line) > 500 else "") for line in lines[:160]]
+    if len(lines) > 160:
+        preview.append("… Preview truncated. Inspect the full diff in Git.")
+    return preview or ["Empty file or no visible line changes."]
+
+
+def review_changes(root, base, starts, report, edges):
+    """Keep independent paths for overlapping edits. Never infer coverage."""
+    if len(starts) > 60:
+        raise ValueError("More than 60 changed files. Use --html for the aggregate view.")
+    reverse = defaultdict(list)
+    for (caller, target), line in sorted(edges.items()):
+        reverse[target].append((caller, line))
+    changes = []
+    for path in sorted(starts):
+        parents = {path: None}
+        queue = deque([path])
+        tests = []
+        while queue:
+            current = queue.popleft()
+            if is_test(current):
+                tests.append(current)
+            for caller, line in reverse[current]:
+                if caller not in parents:
+                    parents[caller] = (current, line)
+                    queue.append(caller)
+        sample = []
+        for test in tests[:40]:
+            chain = []
+            node = test
+            while parents[node]:
+                target, line = parents[node]
+                chain.append(f"{node}:{line}")
+                node = target
+            sample.append(chain + [path])
+        changes.append(dict(path=path, diff=patch_for(root, base, path),
+                            count=len(tests), trails=sample))
+    gaps = sum(not item["count"] for item in changes)
+    if gaps:
+        report["warnings"].append(f"No static test path for {gaps} changed file(s). Check manually.")
+        report["full_suite"] = True
+    report["review"] = dict(base=base[:10], changes=changes)
 
 
 def text_report(report):
@@ -148,10 +215,13 @@ def text_report(report):
         label = "start" if not row["depth"] else f"+{row['depth']}"
         suffix = f":{row['line']} imports {row['via']}" if row["via"] else ""
         lines.append(f"  {label:>5}  {row['path']}{suffix}")
-    if tests:
+    if report["full_suite"]:
+        lines.extend(["", "Incomplete selection. Run the full suite:", "python -m pytest"])
+    elif tests:
         lines.extend(["", shlex.join(["python", "-m", "pytest", "--", *tests])])
     lines.extend("Warning: " + msg for msg in report["warnings"])
-    return "\n".join(lines)
+    return "\n".join("".join(c if c.isprintable() else ascii(c)[1:-1] for c in line)
+                     for line in lines)
 
 
 def html_report(report):
@@ -171,8 +241,15 @@ def main(argv=None):
     formats = cli.add_mutually_exclusive_group()
     formats.add_argument("--json", action="store_true", help="write machine-readable output to stdout")
     formats.add_argument("--html", type=Path, help="save an interactive report (new file)")
+    formats.add_argument("--review", type=Path, metavar="FILE.html",
+                         help="review changes since HEAD or --since REF. Embeds source diffs, including untracked Python files")
     cli.add_argument("--force", action="store_true", help="replace an existing HTML report")
     args = cli.parse_args(argv)
+    if args.review:
+        if args.files or args.why or args.max_hops is not None:
+            cli.error("--review uses all changed Python files and full import distance")
+        args.since = args.since or "HEAD"
+        args.html = args.review
     if args.max_hops is not None and args.max_hops < 0:
         cli.error("--max-hops cannot be negative")
     if not args.files and not args.since:
@@ -188,7 +265,8 @@ def main(argv=None):
     paths, edges, warnings = scan(root, source, args.exclude)
     try:
         starts = {Path(p).as_posix() for p in args.files}
-        for path in sorted(git_changes(root, args.since) if args.since else ()):
+        base, changed = git_changes(root, args.since) if args.since else (None, set())
+        for path in sorted(changed):
             if path in paths:
                 starts.add(path)
             else:
@@ -198,6 +276,8 @@ def main(argv=None):
         if not starts:
             cli.error("no current Python files to trace. " + " ".join(warnings))
         report = trace(paths, edges, starts, warnings, args.max_hops)
+        if args.review:
+            review_changes(root, base, starts, report, edges)
         if args.why:
             try:
                 print(" -> ".join(trail(report, Path(args.why).as_posix())))
@@ -208,11 +288,15 @@ def main(argv=None):
         elif args.json:
             print(json.dumps(report, indent=2))
         elif args.html:
+            if args.html.is_symlink():
+                cli.error("refusing to write a report through a symlink")
             if args.html.suffix.lower() != ".html":
                 cli.error("use an .html output filename")
             with args.html.open("w" if args.force else "x", encoding="utf-8") as stream:
                 stream.write(html_report(report))
-            print(f"Saved {args.html} ({len(warnings)} warnings)")
+            if args.review:
+                print("Private review. This file contains source diffs. Check before sharing.")
+            print(f"Saved {args.html} ({len(report['warnings'])} warnings)")
         else:
             print(text_report(report))
     except (OSError, ValueError) as error:
@@ -266,10 +350,39 @@ aside button:hover{background:#103e39}footer{font-size:12px;color:#526c6b;margin
 details{padding:13px;background:#fff3d2;margin-bottom:14px;overflow-wrap:anywhere}summary{cursor:pointer}
 [hidden]{display:none}
 @media(max-width:760px){main,header>div{padding:0 14px}.stats{grid-template-columns:1fr 1fr;gap:7px}.stat{padding:10px 13px}.layout{grid-template-columns:1fr}#list{height:235px}#trail{height:auto;max-height:390px}.item{padding:12px;gap:7px}.pad{padding:14px}aside code{flex-basis:100%}header span{font-size:11px}}
+.demo{display:flex;gap:15px;align-items:center;flex-wrap:wrap;font-size:14px;padding:14px 0 0}
+.demo a{font-weight:600;text-decoration:none;color:#135548}.demo a:hover{text-decoration:underline}
+.demo a:last-child{margin-left:auto;background:#135548;color:white;padding:8px 12px;border-radius:8px}
+#review{margin:18px 0 24px}
+#reviewGrid{display:grid;grid-template-columns:30% 1fr;align-items:start;gap:14px}
+#edits{max-height:465px;overflow:auto}
+#edits button{display:block;padding:14px;text-align:left;width:100%;border:none;border-radius:0;border-top:1px solid #e7eceb}
+#edits button[aria-pressed=true]{background:#dff5eb;box-shadow:inset 4px 0 #128765}
+#edits small{display:block;margin-top:5px}
+#edits .blind{color:#994000;font-weight:600}
+#patch{background:#112d32;color:#e0f2ef;overflow:auto;padding:10px 0;font:13px/1.7 ui-monospace,Consolas,monospace;max-height:320px}
+#patch>div{padding:0 14px;white-space:pre;width:max-content;min-width:100%}
+#patch .plus{background:#174d40;color:#a6ffcf}
+#patch .minus{background:#522f37;color:#ffd0cc}
+#patch .hunk{color:#91ccdd}
+#evidence{max-height:270px;overflow:auto}
+#evidence details{background:#f6faf8;padding:8px 12px;margin:8px 0}
+#evidence code{display:block;padding-top:7px}
+#review h2{font-size:16px}
+#review+hr{border:0;border-top:1px solid #c9d6d2}
+#overview{font-size:23px;letter-spacing:-.6px;margin-top:18px}
+@media(max-width:760px){#reviewGrid{grid-template-columns:1fr}#edits{max-height:235px}#patch{font-size:12px}}
 </style>
 <header><div><svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="#7be5b5" stroke-width="2.6"><path d="M7 6v12a7 7 0 0 0 7 7h11M7 19c0-8 18-2 18-12"/><g fill="#102f34"><circle cx="7" cy="6" r="3.5"/><circle cx="25" cy="6" r="3.5"/><circle cx="25" cy="25" r="3.5"/></g></svg>Import Trails<span>Python &nbsp; / &nbsp; Static analysis</span></div></header>
 <main>
-<h1>Change impact</h1><p id="summary"></p>
+<h1 id="title">Change impact</h1>
+<div id="review" hidden>
+<div class="row"><p id="scope"></p><small>Contains source code · Review before sharing</small></div>
+<div id="reviewGrid">
+<section><h2 class="pad">Python changes</h2><div id="edits"></div></section>
+<section><div class="pad row"><strong class="file" id="filename"></strong><small>Diff preview</small></div>
+<div id="patch" tabindex="0" aria-label="Code diff"></div><div id="evidence" class="pad" aria-live="polite"></div></section>
+</div></div><hr hidden id="rule"><h2 id="overview" hidden>Combined impact</h2><p id="summary"></p>
 <div class="stats" id="stats"></div>
 <details id="warnings" hidden><summary></summary></details>
 <div class="layout">
@@ -286,8 +399,54 @@ details{padding:13px;background:#fff3d2;margin-bottom:14px;overflow-wrap:anywher
 </main>
 <script>
 const report=__REPORT__;
+if(location.hostname==="riyanshlunia.github.io"&&location.pathname.startsWith("/import-trails/")){
+ const bar=document.createElement("div");
+ bar.className="demo";
+ const project="https://github.com/riyanshlunia/import-trails";
+ const options=[[project,"GitHub ↗"],["review.html","Review demo"],["flask.html","Flask demo"],[project+"/releases/latest/download/import_trails.py","Download Python script ↓"]];
+ for(const [url,label] of options){
+  const link=document.createElement("a");
+  link.href=url;link.textContent=label;
+  if(link.href!==location.href)bar.append(link)
+ }
+ document.querySelector("main").prepend(bar)
+}
 const $=id=>document.getElementById(id);
 function el(tag,text,cls=""){const e=document.createElement(tag);e.textContent=text;e.className=cls;return e}
+function showReview({changes,base}){
+ $("title").textContent="Review your changes";
+ for(const id of ["review","overview","rule"])$(id).hidden=false;
+ const gaps=changes.filter(c=>!c.count).length;
+ $("scope").textContent="Compared with "+base+" · "+changes.length+" files · "+gaps+" without a test path";
+ $("reviewGrid").style.marginTop="14px";
+ function select(change,button){
+  for(const b of $("edits").children)b.setAttribute("aria-pressed",b===button);
+  $("filename").textContent=change.path;
+  const patch=$("patch"),box=$("evidence");
+  patch.replaceChildren();box.replaceChildren();
+  for(const line of change.diff){
+   const kind=line.startsWith("+")?"plus":line.startsWith("-")?"minus":line.startsWith("@@")?"hunk":"";
+   patch.append(el("div",line||" ",kind))
+  }
+  box.append(el("h2",change.count?"Tests with an import path":"No static test path found"));
+  if(!change.count)box.append(el("p","Check fixtures and dynamic imports. Try a focused regression test before merging."));
+  for(const trail of change.trails){
+   const d=el("details","");d.open=box.children.length===1;
+   d.append(el("summary",trail[0],"file"));
+   d.append(el("code",trail.length>1?trail.join(" → "):"The changed file is itself a test."));
+   box.append(d)
+  }
+  if(change.count>change.trails.length)box.append(el("p","Showing the 40 nearest tests. See combined impact below."));
+  patch.scrollTop=0;patch.scrollLeft=0;box.scrollTop=0
+ }
+ for(const c of changes){
+  const b=el("button","");
+  b.append(el("strong",c.path,"file"),el("small",c.count?c.count+(c.count===1?" test file":" test files"):"No test path",c.count?"":"blind"));
+  b.onclick=()=>select(c,b);$("edits").append(b)
+ }
+ select(changes[0],$("edits").firstChild)
+}
+if(report.review)showReview(report.review);
 const files=report.files,index=new Map(files.map(f=>[f.path,f]));
 const tests=files.filter(f=>f.test),starts=files.filter(f=>!f.depth);
 let active=tests.at(-1)||files.at(-1),mode="All";
@@ -298,7 +457,7 @@ for(const [n,label] of [[starts.length,"Starting files"],[files.filter(f=>f.dept
  const card=el("div","","stat");card.append(el("strong",n),label);$("stats").append(card)
 }
 if(report.warnings.length){
- const w=$("warnings");w.hidden=false;w.firstChild.textContent=report.warnings.length+" scan warnings";
+ const w=$("warnings");w.hidden=false;w.open=true;w.firstChild.textContent="Run the full suite · "+report.warnings.length+" scan warning(s)";
  for(const msg of report.warnings)w.append(el("p",msg))
 }
 function route(){
@@ -337,13 +496,19 @@ for(const button of document.querySelectorAll("nav button")){
 $("find").oninput=render;
 const quote=s=>/^[a-zA-Z0-9_./-]+$/.test(s)?s:"'"+s.replaceAll("'","'\\''")+"'";
 const limit=$("limit");
+if(report.full_suite)limit.add(new Option("Full suite (recommended)","full"));
 limit.add(new Option("All tests in scope","all"));
 const depths=Array.from(new Set(tests.map(t=>t.depth))).sort((a,b)=>a-b);
 for(const n of depths.slice(0,-1)){
  limit.add(new Option(n===0?"Starting tests":n===1?"Within 1 hop":"Within "+n+" hops",n))
 }
-limit.hidden=depths.length<2;
+limit.hidden=report.full_suite?!tests.length:depths.length<2;
 function updateCommand(){
+ if(limit.value==="full"){
+  $("command").textContent="python -m pytest";
+  $("copy").textContent="Copy full suite command";
+  return
+ }
  const chosen=tests.filter(f=>limit.value==="all"||f.depth<=Number(limit.value));
  $("command").textContent=chosen.length?"python -m pytest -- "+chosen.map(f=>f.path).sort().map(quote).join(" "):"No test filenames found on these import paths.";
  $("copy").hidden=!chosen.length;
@@ -354,7 +519,7 @@ updateCommand();
 $("copy").onclick=async()=>{
  try{await navigator.clipboard.writeText($("command").textContent);$("copy").textContent="Copied"}
  catch{const r=document.createRange();r.selectNodeContents($("command"));getSelection().removeAllRanges();getSelection().addRange(r);$("copy").textContent="Selection ready to copy"}
- setTimeout(()=>$("copy").textContent="Copy pytest command",1700)
+ setTimeout(updateCommand,1700)
 };
 render();
 </script></html>
