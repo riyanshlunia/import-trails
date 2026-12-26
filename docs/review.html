@@ -1,0 +1,220 @@
+
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Import Trails · Change report</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f3;color:#162b30;font:15px/1.5 system-ui,sans-serif}
+main,header>div{max-width:1130px;margin:auto;padding:0 26px}
+header{background:#102f34;color:white}header>div,.row,.stat,aside,nav,.item{display:flex;align-items:center;gap:12px}
+header>div{height:64px;font-size:19px;letter-spacing:-.6px;font-weight:680}
+header span{font-size:12px;letter-spacing:.02em;font-weight:500;margin-left:auto;color:#c4e6dd}
+h1{font-size:clamp(26px,4vw,36px);margin:23px 0 0;letter-spacing:-.045em;line-height:1.3}
+h2{font-size:18px;margin:0;letter-spacing:-.4px}p{margin:3px 0 0;color:#516668;font-size:14px}
+small,.dim{color:#536b6e;font-size:13px}button,input,select{font:inherit;cursor:pointer;border:1px solid #cbd8d6;border-radius:8px;background:white;color:inherit;padding:8px 12px}
+button:hover{background:#e6f3ee}button:focus-visible,input:focus-visible{outline:3px solid #2785d0;outline-offset:1px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:21px 0 16px}
+section,.stat,aside,details{background:white;border:1px solid #dbe3e0;border-radius:13px}
+.stat{align-items:start;flex-direction:column;gap:1px;padding:13px 18px;font-size:13px;color:#476265;font-weight:550}
+.stat strong{font-size:29px;line-height:1.25;letter-spacing:-1px;color:#132f33}
+.stat:last-child{background:#dcf6e9;border-color:#b8e6d0;color:#155f4a}
+.layout{display:grid;grid-template-columns:1.05fr 1fr;gap:16px}section{min-width:0;overflow:hidden}
+.pad{padding:18px 20px 14px}.row{justify-content:space-between;flex-wrap:wrap}
+input{cursor:text;width:100%;font-size:14px;margin-top:14px;background:#f8faf9}
+nav{gap:3px;background:#edf2ef;padding:3px;border-radius:9px}
+nav button{border:0;padding:4px 11px;font-size:13px;background:transparent;color:#4f6666}
+nav button[aria-pressed=true]{background:white;box-shadow:0 1px 3px #1133331f;color:#122c31;font-weight:600}
+#list{height:325px;overflow:auto;border-top:1px solid #e3ebe8}
+code,.file{font:13px/1.5 ui-monospace,"Cascadia Code",Consolas,monospace;overflow-wrap:anywhere}
+.item{width:100%;border:0;border-bottom:1px solid #edf1ef;padding:13px 20px;border-radius:0;text-align:left}
+.item[aria-pressed=true]{box-shadow:inset 4px 0 #108665;background:#e4f6ed;color:#005e46}
+.item .file{flex:1}.item:focus-visible{outline-offset:-3px}
+.tag{font-size:11px;font-weight:650;letter-spacing:.01em;padding:3px 8px;border-radius:6px;background:#edf0fb;color:#52479b}
+.origin{background:#fff1ce;color:#835003}.level{min-width:44px;text-align:right;font-size:12px;color:#486366}
+#trail{height:350px;overflow:auto;padding:6px 20px 20px;background-image:radial-gradient(#dfe9e4 .8px,transparent .8px);background-size:15px 15px}
+.step{padding:12px 14px;background:white;border:1px solid #cfdedb;border-radius:9px;display:flex;align-items:center;gap:12px}
+.step .file{flex:1;font-weight:600}.step.end{border-color:#92cfb3;background:#e7f8ef}
+.dot{width:12px;height:12px;border-radius:50%;border:3px solid #198564;background:white;flex-shrink:0}
+.end .dot{background:#198564}.edge{position:relative;display:flex;align-items:center;height:42px;color:#4e6767;font-size:12px;padding-left:39px}
+.edge:before{content:'';position:absolute;left:20px;top:0;height:100%;border-left:2px solid #90b5ac}
+.edge:after{content:'';position:absolute;left:17px;bottom:3px;width:6px;height:6px;border:solid #588f82;border-width:0 2px 2px 0;transform:rotate(45deg)}
+aside{margin:16px 0 8px;padding:14px 18px;justify-content:space-between;flex-wrap:wrap}
+aside select{font-size:13px;max-width:100%}aside code{flex:1;max-height:95px;overflow:auto}aside button{background:#125c4e;color:white;border:0;font-size:13px;font-weight:600}
+aside button:hover{background:#103e39}footer{font-size:12px;color:#526c6b;margin:13px 0 22px}
+details{padding:13px;background:#fff3d2;margin-bottom:14px;overflow-wrap:anywhere}summary{cursor:pointer}
+[hidden]{display:none}
+@media(max-width:760px){main,header>div{padding:0 14px}.stats{grid-template-columns:1fr 1fr;gap:7px}.stat{padding:10px 13px}.layout{grid-template-columns:1fr}#list{height:235px}#trail{height:auto;max-height:390px}.item{padding:12px;gap:7px}.pad{padding:14px}aside code{flex-basis:100%}header span{font-size:11px}}
+.demo{display:flex;gap:15px;align-items:center;flex-wrap:wrap;font-size:14px;padding:14px 0 0}
+.demo a{font-weight:600;text-decoration:none;color:#135548}.demo a:hover{text-decoration:underline}
+.demo a:last-child{margin-left:auto;background:#135548;color:white;padding:8px 12px;border-radius:8px}
+#review{margin:18px 0 24px}
+#reviewGrid{display:grid;grid-template-columns:30% 1fr;align-items:start;gap:14px}
+#edits{max-height:465px;overflow:auto}
+#edits button{display:block;padding:14px;text-align:left;width:100%;border:none;border-radius:0;border-top:1px solid #e7eceb}
+#edits button[aria-pressed=true]{background:#dff5eb;box-shadow:inset 4px 0 #128765}
+#edits small{display:block;margin-top:5px}
+#edits .blind{color:#994000;font-weight:600}
+#patch{background:#112d32;color:#e0f2ef;overflow:auto;padding:10px 0;font:13px/1.7 ui-monospace,Consolas,monospace;max-height:320px}
+#patch>div{padding:0 14px;white-space:pre;width:max-content;min-width:100%}
+#patch .plus{background:#174d40;color:#a6ffcf}
+#patch .minus{background:#522f37;color:#ffd0cc}
+#patch .hunk{color:#91ccdd}
+#evidence{max-height:270px;overflow:auto}
+#evidence details{background:#f6faf8;padding:8px 12px;margin:8px 0}
+#evidence code{display:block;padding-top:7px}
+#review h2{font-size:16px}
+#review+hr{border:0;border-top:1px solid #c9d6d2}
+#overview{font-size:23px;letter-spacing:-.6px;margin-top:18px}
+@media(max-width:760px){#reviewGrid{grid-template-columns:1fr}#edits{max-height:235px}#patch{font-size:12px}}
+</style>
+<header><div><svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="#7be5b5" stroke-width="2.6"><path d="M7 6v12a7 7 0 0 0 7 7h11M7 19c0-8 18-2 18-12"/><g fill="#102f34"><circle cx="7" cy="6" r="3.5"/><circle cx="25" cy="6" r="3.5"/><circle cx="25" cy="25" r="3.5"/></g></svg>Import Trails<span>Python &nbsp; / &nbsp; Static analysis</span></div></header>
+<main>
+<h1 id="title">Change impact</h1>
+<div id="review" hidden>
+<div class="row"><p id="scope"></p><small>Contains source code · Review before sharing</small></div>
+<div id="reviewGrid">
+<section><h2 class="pad">Python changes</h2><div id="edits"></div></section>
+<section><div class="pad row"><strong class="file" id="filename"></strong><small>Diff preview</small></div>
+<div id="patch" tabindex="0" aria-label="Code diff"></div><div id="evidence" class="pad" aria-live="polite"></div></section>
+</div></div><hr hidden id="rule"><h2 id="overview" hidden>Combined impact</h2><p id="summary"></p>
+<div class="stats" id="stats"></div>
+<details id="warnings" hidden><summary></summary></details>
+<div class="layout">
+<section><div class="pad"><div class="row"><h2>Files in scope</h2><nav aria-label="Filter files">
+<button aria-pressed="true">All</button><button aria-pressed="false">Direct</button><button aria-pressed="false">Tests</button></nav></div>
+<input type="search" id="find" aria-label="Filter by path" placeholder="Filter by path…"></div>
+<div id="list"></div></section>
+<section><div class="pad"><div class="row"><h2>Import trail</h2><small id="depth"></small></div>
+<p>Follow the imports back to a starting file.</p></div>
+<div id="trail" aria-live="polite"></div></section>
+</div>
+<aside id="cmd"><select id="limit" aria-label="Test distance for pytest command"></select><code id="command"></code><button id="copy">Copy pytest command</button></aside>
+<footer>Static imports only. Dynamic imports, fixtures and plugins may reach other tests. Review paths before sharing or running commands.</footer>
+</main>
+<script>
+const report={"scanned": 10, "links": 13, "files": [{"path": "shop/money.py", "depth": 0, "via": null, "line": null, "test": false}, {"path": "shop/returns.py", "depth": 0, "via": null, "line": null, "test": false}, {"path": "shop/shipping.py", "depth": 0, "via": null, "line": null, "test": false}, {"path": "shop/cart.py", "depth": 1, "via": "shop/money.py", "line": 3, "test": false}, {"path": "shop/tax.py", "depth": 1, "via": "shop/money.py", "line": 3, "test": false}, {"path": "tests/test_shipping.py", "depth": 1, "via": "shop/shipping.py", "line": 1, "test": true}, {"path": "shop/checkout.py", "depth": 2, "via": "shop/cart.py", "line": 1, "test": false}, {"path": "tests/test_cart.py", "depth": 2, "via": "shop/cart.py", "line": 1, "test": true}, {"path": "tests/test_checkout.py", "depth": 3, "via": "shop/checkout.py", "line": 3, "test": true}], "warnings": ["No static test path for 1 changed file(s). Check manually."], "max_hops": null, "full_suite": true, "review": {"base": "3f47751e7f", "changes": [{"path": "shop/money.py", "diff": ["@@ -1,5 +1,5 @@", "-from decimal import Decimal, ROUND_HALF_UP", "+from decimal import Decimal, ROUND_HALF_EVEN", " ", " ", " def cents(value):", "-    return Decimal(value).quantize(Decimal(\"0.01\"), rounding=ROUND_HALF_UP)", "+    return Decimal(value).quantize(Decimal(\"0.01\"), rounding=ROUND_HALF_EVEN)"], "count": 2, "trails": [["tests/test_cart.py:1", "shop/cart.py:3", "shop/money.py"], ["tests/test_checkout.py:3", "shop/checkout.py:1", "shop/cart.py:3", "shop/money.py"]]}, {"path": "shop/returns.py", "diff": ["+ def can_return(days, opened):", "+     return days \u003c= 30 and not opened"], "count": 0, "trails": []}, {"path": "shop/shipping.py", "diff": ["@@ -1,2 +1,2 @@", " def free_shipping(item_count):", "-    return item_count \u003e= 5", "+    return item_count \u003e= 4"], "count": 1, "trails": [["tests/test_shipping.py:1", "shop/shipping.py"]]}]}};
+if(location.hostname==="riyanshlunia.github.io"&&location.pathname.startsWith("/import-trails/")){
+ const bar=document.createElement("div");
+ bar.className="demo";
+ const project="https://github.com/riyanshlunia/import-trails";
+ const options=[[project,"GitHub ↗"],["review.html","Review demo"],["flask.html","Flask demo"],[project+"/releases/latest/download/import_trails.py","Download Python script ↓"]];
+ for(const [url,label] of options){
+  const link=document.createElement("a");
+  link.href=url;link.textContent=label;
+  if(link.href!==location.href)bar.append(link)
+ }
+ document.querySelector("main").prepend(bar)
+}
+const $=id=>document.getElementById(id);
+function el(tag,text,cls=""){const e=document.createElement(tag);e.textContent=text;e.className=cls;return e}
+function showReview({changes,base}){
+ $("title").textContent="Review your changes";
+ for(const id of ["review","overview","rule"])$(id).hidden=false;
+ const gaps=changes.filter(c=>!c.count).length;
+ $("scope").textContent="Compared with "+base+" · "+changes.length+" files · "+gaps+" without a test path";
+ $("reviewGrid").style.marginTop="14px";
+ function select(change,button){
+  for(const b of $("edits").children)b.setAttribute("aria-pressed",b===button);
+  $("filename").textContent=change.path;
+  const patch=$("patch"),box=$("evidence");
+  patch.replaceChildren();box.replaceChildren();
+  for(const line of change.diff){
+   const kind=line.startsWith("+")?"plus":line.startsWith("-")?"minus":line.startsWith("@@")?"hunk":"";
+   patch.append(el("div",line||" ",kind))
+  }
+  box.append(el("h2",change.count?"Tests with an import path":"No static test path found"));
+  if(!change.count)box.append(el("p","Check fixtures and dynamic imports. Try a focused regression test before merging."));
+  for(const trail of change.trails){
+   const d=el("details","");d.open=box.children.length===1;
+   d.append(el("summary",trail[0],"file"));
+   d.append(el("code",trail.length>1?trail.join(" → "):"The changed file is itself a test."));
+   box.append(d)
+  }
+  if(change.count>change.trails.length)box.append(el("p","Showing the 40 nearest tests. See combined impact below."));
+  patch.scrollTop=0;patch.scrollLeft=0;box.scrollTop=0
+ }
+ for(const c of changes){
+  const b=el("button","");
+  b.append(el("strong",c.path,"file"),el("small",c.count?c.count+(c.count===1?" test file":" test files"):"No test path",c.count?"":"blind"));
+  b.onclick=()=>select(c,b);$("edits").append(b)
+ }
+ select(changes[0],$("edits").firstChild)
+}
+if(report.review)showReview(report.review);
+const files=report.files,index=new Map(files.map(f=>[f.path,f]));
+const tests=files.filter(f=>f.test),starts=files.filter(f=>!f.depth);
+let active=tests.at(-1)||files.at(-1),mode="All";
+$("summary").textContent=(starts.length===1?"Starting from "+starts[0].path:starts.length+" starting files")+" · "+report.scanned+" files scanned · "+report.links+" local import links";
+$("summary").style.overflowWrap="anywhere";
+if(report.max_hops!==null)$("summary").textContent+=" · Limited to "+report.max_hops+" hops";
+for(const [n,label] of [[starts.length,"Starting files"],[files.filter(f=>f.depth===1).length,"Direct importers"],[files.filter(f=>f.depth>1).length,"Indirect importers"],[tests.length,"Test files in scope"]]){
+ const card=el("div","","stat");card.append(el("strong",n),label);$("stats").append(card)
+}
+if(report.warnings.length){
+ const w=$("warnings");w.hidden=false;w.open=true;w.firstChild.textContent="Run the full suite · "+report.warnings.length+" scan warning(s)";
+ for(const msg of report.warnings)w.append(el("p",msg))
+}
+function route(){
+ const box=$("trail");box.replaceChildren();box.scrollTop=0;
+ $("depth").textContent=active?active.depth+(active.depth===1?" hop":" hops"):"";
+ if(!active){box.append(el("p","No matching files."));return}
+ for(let f=active;f;f=index.get(f.via)){
+  const card=el("div","",f.depth?"step":"step end");
+  card.append(el("i","","dot"),el("span",f.path,"file"));
+  if(!f.depth)card.append(el("span","Start","tag origin"));
+  else if(f.test)card.append(el("span","Test","tag"));
+  box.append(card);
+  if(f.line)box.append(el("div","imports on line "+f.line,"edge"))
+ }
+}
+function render(){
+ const q=$("find").value.toLowerCase(),list=$("list");
+ const matches=files.filter(f=>f.path.toLowerCase().includes(q)&&(mode==="All"||(mode==="Tests"?f.test:f.depth===1)));
+ if(!matches.includes(active))active=matches[0];
+ list.replaceChildren();
+ if(!matches.length)list.append(el("div","No matching files.","pad dim"));
+ for(const f of matches){
+  const b=el("button","","item");b.setAttribute("aria-pressed",f===active);
+  b.append(el("span",f.path,"file"));
+  if(!f.depth)b.append(el("span","Start","tag origin"));
+  if(f.test)b.append(el("span","Test","tag"));
+  b.append(el("span",f.depth===1?"1 hop":f.depth+" hops","level"));
+  b.onclick=()=>{active=f;for(const x of list.children)x.setAttribute("aria-pressed",x===b);route()};
+  list.append(b)
+ }
+ route()
+}
+for(const button of document.querySelectorAll("nav button")){
+ button.onclick=()=>{mode=button.textContent;for(const b of button.parentNode.children)b.setAttribute("aria-pressed",button===b);render()}
+}
+$("find").oninput=render;
+const quote=s=>/^[a-zA-Z0-9_./-]+$/.test(s)?s:"'"+s.replaceAll("'","'\\''")+"'";
+const limit=$("limit");
+if(report.full_suite)limit.add(new Option("Full suite (recommended)","full"));
+limit.add(new Option("All tests in scope","all"));
+const depths=Array.from(new Set(tests.map(t=>t.depth))).sort((a,b)=>a-b);
+for(const n of depths.slice(0,-1)){
+ limit.add(new Option(n===0?"Starting tests":n===1?"Within 1 hop":"Within "+n+" hops",n))
+}
+limit.hidden=report.full_suite?!tests.length:depths.length<2;
+function updateCommand(){
+ if(limit.value==="full"){
+  $("command").textContent="python -m pytest";
+  $("copy").textContent="Copy full suite command";
+  return
+ }
+ const chosen=tests.filter(f=>limit.value==="all"||f.depth<=Number(limit.value));
+ $("command").textContent=chosen.length?"python -m pytest -- "+chosen.map(f=>f.path).sort().map(quote).join(" "):"No test filenames found on these import paths.";
+ $("copy").hidden=!chosen.length;
+ $("copy").textContent="Copy pytest command"
+}
+limit.onchange=updateCommand;
+updateCommand();
+$("copy").onclick=async()=>{
+ try{await navigator.clipboard.writeText($("command").textContent);$("copy").textContent="Copied"}
+ catch{const r=document.createRange();r.selectNodeContents($("command"));getSelection().removeAllRanges();getSelection().addRange(r);$("copy").textContent="Selection ready to copy"}
+ setTimeout(updateCommand,1700)
+};
+render();
+</script></html>

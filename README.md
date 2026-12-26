@@ -1,20 +1,39 @@
 # Import Trails
 
-**Which tests might break if I change this Python file?** Get a list you can run and a line-by-line explanation of why each test made the list.
+**Review a Python diff and see which tests depend on each edit.** Open one local HTML file to read the changes, follow the imports and spot files with no visible test path. Runs on Python 3.10+ with Git. No account or third-party packages required.
 
-[Interactive example](https://riyanshlunia.github.io/import-trails/) · [Download the single Python file](https://raw.githubusercontent.com/riyanshlunia/import-trails/main/import_trails.py) · [Report a resolution bug](https://github.com/riyanshlunia/import-trails/issues/new)
+[Try a review](https://riyanshlunia.github.io/import-trails/review.html) · [Download the script](https://github.com/riyanshlunia/import-trails/releases/latest/download/import_trails.py) · [Explore Flask](https://riyanshlunia.github.io/import-trails/flask.html) · [Report a bug](https://github.com/riyanshlunia/import-trails/issues/new)
 
+[![Tests](https://github.com/riyanshlunia/import-trails/actions/workflows/tests.yml/badge.svg)](https://github.com/riyanshlunia/import-trails/actions/workflows/tests.yml)
 ![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-176455)
 ![MIT license](https://img.shields.io/badge/license-MIT-304b5b)
-[![Tests](https://github.com/riyanshlunia/import-trails/actions/workflows/tests.yml/badge.svg)](https://github.com/riyanshlunia/import-trails/actions/workflows/tests.yml)
 
-Say you're changing how a shop rounds prices. A search for `money` misses the checkout test, because the test only imports `checkout`. Import Trails follows the chain back through the cart.
+## Review your changes
+
+[Download `import_trails.py`](https://github.com/riyanshlunia/import-trails/releases/latest/download/import_trails.py) into the directory **above** your Git repo. In the repo, after editing a Python file, run:
+
+```sh
+python ../import_trails.py --review review.html
+```
+
+Open `review.html`. Pick a file on the left, read its diff and expand a test to see the import lines. Scroll to **Combined impact** for a suggested pytest command. To compare your working tree against a branch, add `--since origin/main`.
+
+**Keep review files private.** The opt-in review includes source from tracked and untracked Python changes. Leave it out of commits. For a report without source, use `python ../import_trails.py --since HEAD --html impact.html`. Both reports work offline.
+
+[![A local diff showing two tests for a rounding change and no test path for a new returns module](docs/review.png)](https://riyanshlunia.github.io/import-trails/review.html)
+
+## What to look for
+
+In the [example review](https://riyanshlunia.github.io/import-trails/review.html), the rounding rule changes from half up to half even. The checkout test never mentions `money`, yet it reaches that module in three imports.
 
 ```text
 tests/test_checkout.py:3 -> shop/checkout.py:1 -> shop/cart.py:3 -> shop/money.py
 ```
 
-[![The example report shows two test files, three import hops and a line number for each import.](docs/preview.png)](https://riyanshlunia.github.io/import-trails/)
+Does it test rounding? [It adds two whole numbers](example/tests/test_checkout.py). A case using `Decimal("1.005")` would distinguish the two rounding rules. The new returns module has no static test path at all. Both are useful things to check before merging.
+
+An import path shows a dependency. Only a test run can tell you what passed, and passing tests can still miss the changed behavior.
+
 
 ## Try it on the included shop
 
@@ -37,7 +56,7 @@ python -m pytest -- tests/test_cart.py tests/test_checkout.py
 
 ## A real example from Flask
 
-[Open the Flask report](https://riyanshlunia.github.io/import-trails/flask.html) and select **Within 2 hops** next to the pytest command. A change to the JSON provider reaches 24 test files via static imports on [Flask 3.1.2](https://github.com/pallets/flask/tree/3.1.2). Only three are within two imports of the change. Start there for quick feedback, then switch back to **All tests in scope**.
+[Open the Flask report](https://riyanshlunia.github.io/import-trails/flask.html) and select **Within 2 hops** next to the pytest command. A change to the JSON provider reaches 24 test files via static imports on [Flask 3.1.2](https://github.com/pallets/flask/tree/3.1.2). Only three are within two imports of the change. The report defaults to **Full suite** because the change also reaches a pytest fixture file. Choose a smaller set for a first pass.
 
 ```sh
 git clone --depth 1 --branch 3.1.2 https://github.com/pallets/flask.git
@@ -74,6 +93,7 @@ Prefer a command on your PATH? Install from a local clone with `python -m pip in
 | `--since REF` | Trace current files changed since a Git revision. Deleted paths are reported as skipped. |
 | `--max-hops N` | Limit the report to N import steps. Use 1 for direct importers, or omit for unlimited depth. |
 | `--why PATH` | Print one shortest import trail. Exits with status 2 if none is found. |
+| `--review FILE.html` | Include diff previews for up to 60 changed Python files, using HEAD by default. |
 | `--html FILE.html` | Generate a standalone, searchable report. Use `--force` to replace one. |
 | `--json` | Print counts, warnings and the reached files to stdout. |
 
@@ -84,6 +104,13 @@ Prefer a command on your PATH? Install from a local clone with `python -m pip in
 ```
 
 Each entry in `files` points one hop closer to a starting file. Here, line 3 of the checkout test imports `shop/checkout.py`. Follow `via` until it is null. Starting files have depth zero. With multiple equal-length routes, the tool selects one deterministically. Check `warnings` for unreadable files, parse failures and ambiguous names.
+
+## Review limits
+
+- The review shows up to 160 lines per diff, 500 characters per line and the nearest 40 test paths per file. Large or binary untracked files have no preview. Use Git for the complete patch.
+- Changes to deleted or excluded files produce warnings. If there are no current Python changes to analyze, the command exits with status 2. Use a filename to explore unchanged code.
+- The tool recommends the full pytest suite on scan warnings or when a reachable `conftest.py` could supply fixtures. A review also recommends it if any changed file lacks a test path. The JSON field `full_suite` records the recommendation for the selected scope.
+- The review uses Git's working tree, including staged and unstaged changes together. Keep generated reports outside version control. Only use Git mode in trusted checkouts.
 
 ## What the result means
 

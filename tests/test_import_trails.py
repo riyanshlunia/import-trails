@@ -155,3 +155,78 @@ class Project(unittest.TestCase):
         r = self.report("--since", "HEAD")
         self.assertEqual([f["path"] for f in r["files"]], ["app.py", "new.py", "with space.py"])
         self.assertIn("old.py", r["warnings"][0])
+
+class ReviewTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def test_fixture_import_recommends_suite(self):
+        paths = ["app.py", "tests/conftest.py", "test_x.py"]
+        edges = {("tests/conftest.py", "app.py"): 1, ("test_x.py", "app.py"): 2}
+        for starts in (["app.py"], ["tests/conftest.py", "test_x.py"]):
+            report = it.trace(paths, edges, starts)
+            self.assertTrue(report["full_suite"])
+            self.assertIn("conftest.py", report["warnings"][0])
+            output = it.text_report(report)
+            self.assertIn("python -m pytest\n", output)
+            self.assertNotIn("pytest --", output)
+
+    def test_parse_warning_does_not_suggest_subset(self):
+        report = it.trace(["test_x.py"], {}, ["test_x.py"], ["unable to parse foo.py"])
+        self.assertTrue(report["full_suite"])
+        self.assertNotIn("pytest --", it.text_report(report))
+
+    def test_terminal_paths(self):
+        report = it.trace(["test_\x1b.py"], {}, ["test_\x1b.py"])
+        self.assertNotIn("\x1b", it.text_report(report))
+        self.assertTrue(report["full_suite"])
+
+    def test_invalid_review_options(self):
+        for other in (["a.py"], ["--why", "a.py"], ["--max-hops", "2"], ["--json"]):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                it.main(["--root", str(self.root), "--review", "unused.html", *other])
+
+    @unittest.skipUnless(shutil.which("git"), "Git unavailable")
+    def test_private_review_and_overlapping_paths(self):
+        def run(*args):
+            subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True)
+
+        run("init")
+        sub = self.root / "a project"
+        sub.mkdir()
+        (sub / "core.py").write_text("num = 1\n")
+        (sub / "api.py").write_text("import core\n")
+        (sub / "test_main.py").write_text("import api\n")
+        run("add", ".")
+        run("-c", "user.name=Tester", "-c", "user.email=test@example.org",
+            "-c", "commit.gpgsign=false", "commit", "-m", "baseline")
+        (sub / "core.py").write_text("num = 42\n")
+        (sub / "api.py").write_text("import core\n# reviewed\n")
+        (sub / "new.py").write_text("# </script><script>private_note\n")
+        run("add", "a project/api.py")
+        report = self.root / "review.html"
+        with contextlib.redirect_stdout(io.StringIO()):
+            it.main(["--root", str(sub), "--review", str(report)])
+        data = report.read_text(encoding="utf8")
+        self.assertNotIn("</script><script>private_note", data)
+        self.assertIn("private_note", data)
+        parsed = json.JSONDecoder().raw_decode(data.split("const report=", 1)[1])[0]
+        edits = {c["path"]: c for c in parsed["review"]["changes"]}
+        self.assertIn("+num = 42", edits["core.py"]["diff"])
+        self.assertIn("+# reviewed", edits["api.py"]["diff"])
+        self.assertEqual(edits["core.py"]["trails"], [["test_main.py:1", "api.py:1", "core.py"]])
+        self.assertEqual(edits["api.py"]["trails"], [["test_main.py:1", "api.py"]])
+        self.assertEqual(edits["new.py"]["count"], 0)
+        self.assertTrue(parsed["full_suite"])
+        public = self.root / "paths.html"
+        with contextlib.redirect_stdout(io.StringIO()):
+            it.main(["--root", str(sub), "--since", "HEAD", "--html", str(public)])
+        self.assertNotIn("private_note", public.read_text(encoding="utf8"))
+
+    @unittest.skipUnless(hasattr(__import__("os"), "mkfifo"), "needs POSIX")
+    def test_skip_special_files(self):
+        import os
+        os.mkfifo(self.root / "pipe.py")
+        self.assertEqual(list(it.discover(self.root, set(), [])), [])
